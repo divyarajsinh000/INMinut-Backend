@@ -35,6 +35,7 @@ const connectDB = async () => {
     logger.info(`MongoDB connected successfully to cluster target (${maskedHost})`);
 
     await ensureGuestUserIndexes();
+    await require("../models/NotificationRecipient").createIndexes();
   } catch (error) {
     logger.error("MongoDB connection failed:", { message: error.message });
     console.error("MongoDB connection failed:", error.message);

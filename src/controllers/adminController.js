@@ -423,6 +423,8 @@ const updateProfile = async (req, res) => {
       if (uploadedUrl) {
         admin.profileImage = uploadedUrl;
       }
+    } else if (req.body.remove_profileImage === "true" || req.body.remove_profileImage === true) {
+      admin.profileImage = undefined;
     }
 
     await admin.save();

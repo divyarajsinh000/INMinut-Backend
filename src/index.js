@@ -101,6 +101,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/news", newsRoutes);
 app.use("/api/guest-users", guestUserRoutes);
+app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/locations", locationRoutes);
 app.use("/api/advertisements", advertisementRoutes);
 app.use("/api/embeds", embedRoutes);

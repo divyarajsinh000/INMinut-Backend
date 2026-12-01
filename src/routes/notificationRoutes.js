@@ -1,0 +1,13 @@
+const router = require('express').Router();
+const rateLimit = require('express-rate-limit');
+const guestAuth = require('../middlewares/notificationGuestAuth');
+const controller = require('../controllers/notificationController');
+const { validateObjectIds } = require('../middlewares/validateInput');
+router.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false }));
+router.use(guestAuth);
+router.get('/', controller.list);
+router.get('/unread-count', controller.unreadCount);
+router.patch('/read-all', controller.readAll);
+router.patch('/:id/read', validateObjectIds('id'), controller.read);
+router.delete('/:id', validateObjectIds('id'), controller.remove);
+module.exports = router;
