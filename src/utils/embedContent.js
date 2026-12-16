@@ -5,6 +5,7 @@ const approvedScripts = new Set([
   "https://cdorgapi.b-cdn.net/widgets/vmatchlist.js",
   "https://www.instagram.com/embed.js",
   "https://platform.instagram.com/en_US/embeds.js",
+  "https://emicalculator.net/widget/2.0/js/emicalc-loader.min.js",
 ]);
 
 function normalizeEmbedUrl(value) {

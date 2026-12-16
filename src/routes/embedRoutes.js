@@ -3,6 +3,8 @@ const {
   createEmbed,
   getEmbeds,
   getEmbedById,
+  getEmbedSource,
+  renderIsolatedEmbed,
   updateEmbed,
   deleteEmbed,
   toggleEmbed,
@@ -15,6 +17,8 @@ const { validateObjectIds } = require("../middlewares/validateInput");
 const router = express.Router();
 
 router.get("/", getEmbeds);
+router.get("/:id/source", auth, authorize("super-admin", "editor"), validateObjectIds("id"), getEmbedSource);
+router.get("/:id/render", validateObjectIds("id"), renderIsolatedEmbed);
 router.get("/:id", validateObjectIds("id"), getEmbedById);
 router.post("/", auth, authorize("super-admin", "editor"), createEmbed);
 router.put("/:id", auth, authorize("super-admin", "editor"), validateObjectIds("id"), updateEmbed);

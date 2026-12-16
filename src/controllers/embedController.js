@@ -1,6 +1,7 @@
 const Embed = require("../models/Embed");
 const Category = require("../models/Category");
 const { prepareEmbedCode } = require("../utils/embedContent");
+const { LEGACY_PLACEHOLDER, RENDER_POLICY, prepareIsolatedSource, publicEmbed, buildWidgetDocument } = require("../utils/isolatedEmbed");
 const { sanitizeString, isValidObjectId, escapeRegExp } = require("../utils/sanitizer");
 
 const parseBoolean = (value) => {
@@ -56,11 +57,22 @@ const dimension = (value, name, min, max) => {
   return n;
 };
 
-const validateEmbedFields = async (body, creating = false) => {
+const validateEmbedFields = async (body, creating = false, currentMode = "legacy") => {
   const values = {};
 
+  const mode = body.renderMode ?? currentMode;
+  if (!["legacy", "isolated"].includes(mode)) throw new Error("Invalid embed render mode");
+  if (!creating && currentMode === "isolated" && mode !== "isolated") throw new Error("An isolated embed cannot be converted back to legacy mode");
+  if (!creating && mode !== currentMode && body.embedCode === undefined) throw new Error("Embed code is required when changing render mode");
   if (creating || body.embedCode !== undefined) {
-    values.embedCode = prepareEmbedCode(body.embedCode);
+    values.renderMode = mode;
+    if (mode === "isolated") {
+      if (body.embedCode === LEGACY_PLACEHOLDER) throw new Error("Open this embed in the updated admin editor before changing its source");
+      values.sourceCode = prepareIsolatedSource(body.embedCode);
+      values.embedCode = LEGACY_PLACEHOLDER;
+    } else {
+      values.embedCode = prepareEmbedCode(body.embedCode);
+    }
   }
 
   if (creating || body.categories !== undefined) {
@@ -120,6 +132,8 @@ const createEmbed = async (req, res) => {
     const embed = await Embed.create({
       title: sanitizeString(title),
       embedCode: validated.embedCode,
+      renderMode: validated.renderMode,
+      sourceCode: validated.sourceCode,
        shareUrl: validated.shareUrl,
       height: validated.height,
       width: validated.width,
@@ -138,11 +152,11 @@ const createEmbed = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: "Embed created successfully",
-      data: populatedEmbed,
+      data: publicEmbed(populatedEmbed),
     });
   } catch (error) {
-    console.error("Create embed error:", error);
-    return res.status(500).json({ success: false, message: error.message || "Internal server error" });
+    console.error("Create embed error:", error.name);
+    return res.status(500).json({ success: false, message: "Could not create embed" });
   }
 };
 
@@ -177,7 +191,7 @@ const getEmbeds = async (req, res) => {
 
     const embeds = await Embed.find(query).populate({ path: "categories", transform: (doc, id) => doc || { _id: id, name: "Deleted category" } }).sort(sortOptions);
 
-    return res.json({ success: true, data: embeds });
+    return res.json({ success: true, data: embeds.map(publicEmbed) });
   } catch (error) {
     console.error("Get embeds error:", error);
     return res.status(500).json({ success: false, message: error.message || "Internal server error" });
@@ -191,10 +205,49 @@ const getEmbedById = async (req, res) => {
       return res.status(404).json({ success: false, message: "Embed not found" });
     }
 
-    return res.json({ success: true, data: embed });
+    return res.json({ success: true, data: publicEmbed(embed) });
   } catch (error) {
     console.error("Get embed by id error:", error);
     return res.status(500).json({ success: false, message: error.message || "Internal server error" });
+  }
+};
+
+const getEmbedSource = async (req, res) => {
+  try {
+    const embed = await Embed.findById(req.params.id)
+      .select("+sourceCode")
+      .populate({ path: "categories", transform: (doc, id) => doc || { _id: id, name: "Deleted category" } });
+    if (!embed) return res.status(404).json({ success: false, message: "Embed not found" });
+    const data = publicEmbed(embed);
+    if (data.renderMode === "isolated") data.embedCode = embed.sourceCode || "";
+    res.set("Cache-Control", "no-store");
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error("Get embed source failed:", error.name);
+    return res.status(500).json({ success: false, message: "Could not load embed source" });
+  }
+};
+
+const renderIsolatedEmbed = async (req, res) => {
+  try {
+    const embed = await Embed.findOne({ _id: req.params.id, renderMode: "isolated", isEnabled: true }).select("+sourceCode");
+    if (!embed || !embed.sourceCode) return res.status(404).json({ success: false, message: "Widget is not available" });
+    const source = prepareIsolatedSource(embed.sourceCode);
+    const html = buildWidgetDocument(source, embed);
+    // Apply only to this HTML response. All normal API routes retain existing security middleware.
+    res.set({
+      "Content-Security-Policy": RENDER_POLICY,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()",
+      "X-Robots-Tag": "noindex, nofollow, noarchive",
+    });
+    return res.type("html").send(html);
+  } catch (error) {
+    console.error("Widget render failed:", error.name);
+    return res.status(500).json({ success: false, message: "Could not render widget" });
   }
 };
 
@@ -208,9 +261,13 @@ const updateEmbed = async (req, res) => {
     const { title, embedCode, height, positionAfterNews, isEnabled, categories } = req.body;
 
     let validated;
-    try { validated = await validateEmbedFields(req.body); } catch (error) { return res.status(400).json({ success: false, message: error.message }); }
+    try { validated = await validateEmbedFields(req.body, false, embed.renderMode || "legacy"); } catch (error) { return res.status(400).json({ success: false, message: error.message }); }
     if (title !== undefined) embed.title = sanitizeString(title);
-    if (embedCode !== undefined) embed.embedCode = validated.embedCode;
+    if (embedCode !== undefined) {
+      embed.embedCode = validated.embedCode;
+      embed.renderMode = validated.renderMode;
+      if (validated.renderMode === "isolated") embed.sourceCode = validated.sourceCode;
+    }
     if (height !== undefined) embed.height = validated.height;
     if (req.body.width !== undefined) embed.width = validated.width;
     if (req.body.autoSize !== undefined) embed.autoSize = validated.autoSize;
@@ -229,11 +286,11 @@ if (req.body.shareUrl !== undefined) {
     return res.json({
       success: true,
       message: "Embed updated successfully",
-      data: embed,
+      data: publicEmbed(embed),
     });
   } catch (error) {
-    console.error("Update embed error:", error);
-    return res.status(500).json({ success: false, message: error.message || "Internal server error" });
+    console.error("Update embed error:", error.name);
+    return res.status(500).json({ success: false, message: "Could not update embed" });
   }
 };
 
@@ -265,7 +322,7 @@ const toggleEmbed = async (req, res) => {
     return res.json({
       success: true,
       message: `Embed ${embed.isEnabled ? "enabled" : "disabled"}`,
-      data: embed,
+      data: publicEmbed(embed),
     });
   } catch (error) {
     console.error("Toggle embed error:", error);
@@ -311,6 +368,8 @@ module.exports = {
   createEmbed,
   getEmbeds,
   getEmbedById,
+  getEmbedSource,
+  renderIsolatedEmbed,
   updateEmbed,
   deleteEmbed,
   toggleEmbed,

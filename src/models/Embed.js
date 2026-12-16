@@ -11,6 +11,9 @@ const embedSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    // Universal source is never selected by the public list/detail APIs.
+    renderMode: { type: String, enum: ["legacy", "isolated"], default: "legacy" },
+    sourceCode: { type: String, select: false, default: null },
     shareUrl: {
   type: String,
   trim: true,
